@@ -1,0 +1,29 @@
+{
+  "name": "instancing-draw-calls-case-study",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "WebGPU case study comparing individual draw calls, vertex instancing, uniform-buffer batching, and storage-buffer instancing.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "@webgpu/types": "^0.1.66",
+    "happy-dom": "^20.10.3",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.12",
+    "vitest": "^4.1.8"
+  }
+}
