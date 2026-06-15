@@ -1,9 +1,30 @@
-# Instancing vs Draw Calls
+<div align="center">
+  <img src="./public/favicon.svg" width="76" height="76" alt="Instancing vs Draw Calls logo" />
 
-> An audited WebGPU case study comparing four ways to deliver per-object data
-> and submit the same animated 3D scene.
+  <sub>CASE STUDY 005 · GPU SUBMISSION ARCHITECTURE</sub>
 
-This project isolates a practical rendering question:
+  # Instancing vs Draw Calls
+
+  **One scene. Four data paths. Device limits exposed.**
+
+  An audited WebGPU case study comparing individual draws, vertex instancing,
+  uniform-buffer batching, and storage-buffer instancing on the same animated
+  3D workload.
+
+  [![WebGPU](https://img.shields.io/badge/WebGPU-Raw_API-005A9C?style=flat-square&logo=webgpu&logoColor=white)](https://www.w3.org/TR/webgpu/)
+  [![WGSL](https://img.shields.io/badge/WGSL-Vertex_+_Fragment-243B53?style=flat-square)](https://www.w3.org/TR/WGSL/)
+  [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+  [![Three.js](https://img.shields.io/badge/Three.js-Geometry_+_Camera-000000?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
+  [![Vite](https://img.shields.io/badge/Vite-8.x-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
+  [![Vitest](https://img.shields.io/badge/Vitest-11_tests-6E9F18?style=flat-square&logo=vitest&logoColor=white)](https://vitest.dev/)
+  [![Node](https://img.shields.io/badge/Node-%E2%89%A520-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+
+  [Overview](#why-this-study-exists) · [Strategies](#the-four-strategies) · [Benchmark](#benchmark-method) · [Architecture](#architecture) · [Run locally](#run-locally)
+</div>
+
+---
+
+## The Question
 
 **When thousands of objects share geometry and shaders, how much does the
 instance-data path change CPU submission cost, draw count, memory use, and GPU
@@ -96,6 +117,10 @@ batch boundaries.
 
 ## Fair-Comparison Contract
 
+> [!IMPORTANT]
+> The benchmark changes the instance-data delivery strategy. It does not change
+> the scene, shading workload, camera, geometry, or device between modes.
+
 Every mode uses:
 
 - The same WebGPU adapter, device, canvas, color target, and depth target
@@ -132,6 +157,11 @@ for comparison.
 
 That produces **24 measured frames per mode** without allowing the camera or
 animation state to drift between strategies.
+
+> [!NOTE]
+> Queue completion deliberately synchronizes each sample. That makes modes
+> easier to compare, but it is not representative of a normal asynchronous
+> render loop.
 
 ### Measurement Boundaries
 
@@ -171,6 +201,11 @@ winner.
 
 Results describe the current browser, adapter, driver, power state, and
 workload. They are evidence for reasoning, not portable hardware rankings.
+
+> [!TIP]
+> Start with a larger object count, run the full suite more than once, and read
+> CPU encode, queue completion, GPU time, and draw count together. A single
+> fastest number rarely explains why a strategy won.
 
 ## Interactive Controls
 
@@ -240,6 +275,11 @@ npm run build
 | `npm run preview` | Serve the production build locally |
 
 ## Test Coverage
+
+> [!NOTE]
+> The tests validate scene determinism, statistical aggregation, and the
+> encoded WebGPU command contract. They do not substitute for cross-adapter
+> pixel validation.
 
 The automated suite verifies:
 
