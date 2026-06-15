@@ -61,7 +61,10 @@ at 1,024 records so the educational workload remains reasonable.
 
 UBOs are useful for small, frequently read, uniformly structured data. They
 lose scale because binding sizes are limited, forcing additional buffers,
-bind groups, and draw calls as the scene grows.
+bind groups, and draw calls as the scene grows. This mode is deliberately
+described as multi-draw uniform batching, not as a one-draw instancing
+technique. `instance_index` selects a record inside each batch, but crossing a
+batch boundary still requires another submission command.
 
 ### SSBO instancing
 
@@ -90,8 +93,11 @@ the workload. Geometry detail and object count are explicit controls.
 
 ## Measurement Contract
 
-Live telemetry uses rolling windows. The controlled benchmark rotates mode
-order, performs three warm-up frames, then records twelve samples per mode.
+Live telemetry uses rolling windows. The controlled benchmark snapshots one
+camera and animation state, then runs four trials. Mode order rotates once per
+trial, so every strategy occupies every execution-order position exactly once.
+Each mode performs three warm-up frames and records six samples per trial, for
+24 measured frames per mode.
 
 | Metric | Exact boundary |
 | --- | --- |
@@ -101,6 +107,10 @@ order, performs three warm-up frames, then records twelve samples per mode.
 | Queue completion | Time from submission until `queue.onSubmittedWorkDone()` resolves |
 | GPU timestamp | Difference between render-pass start/end timestamp queries, when supported |
 | Buffer memory | Bytes allocated for mode-specific instance delivery |
+
+Result cards report the median and p95 across all measured frames, plus the p95
+of per-trial medians. The latter makes run-to-run instability visible instead
+of hiding it inside one pooled sample set. Percentiles use linear interpolation.
 
 Important limitations:
 
@@ -166,5 +176,7 @@ npm run build
 - Scene generation is deterministic and tested.
 - Geometry groups are contiguous, allowing every mode to draw identical ranges.
 - Draw-call and allocation calculations are unit tested independently of a GPU.
+- Renderer command tests verify bind offsets, geometry ranges, instance ranges,
+  and draw counts for all four submission strategies.
 - The unsupported-browser state remains readable and explains why WebGPU is
   required rather than silently substituting a weaker implementation.

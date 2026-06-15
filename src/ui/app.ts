@@ -3,12 +3,18 @@ import {
   PerspectiveCamera,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RollingMetric, summarizeBenchmark } from '../core/metrics';
+import {
+  createCounterbalancedOrders,
+  RollingMetric,
+  summarizeBenchmark,
+} from '../core/metrics';
 import { createSceneData } from '../core/scene';
 import {
   MODE_LABELS,
   type BenchmarkResult,
+  type BenchmarkRunMeasurements,
   type FrameMeasurement,
+  type FrameState,
   type GeometryDetail,
   type RenderMode,
   type SceneLayout,
@@ -64,7 +70,8 @@ interface AppElements {
 
 const DEFAULT_COUNT = 3_500;
 const MAX_COUNT = 15_000;
-const BENCHMARK_SAMPLES = 12;
+const BENCHMARK_RUNS = 4;
+const BENCHMARK_SAMPLES_PER_RUN = 6;
 const BENCHMARK_WARMUPS = 3;
 const MODES: RenderMode[] = ['individual', 'classic', 'ubo', 'ssbo'];
 
@@ -90,10 +97,10 @@ const MODE_EDUCATION: Record<RenderMode, {
     source: 'Vertex instance buffer',
   },
   ubo: {
-    title: 'Uniform-buffer caching helps, but binding size creates visible batches.',
-    body: 'The shader indexes an array of instance records, while the device limit determines how many fit in each draw.',
+    title: 'UBO mode is multi-draw batching, not one instanced submission.',
+    body: 'Each draw indexes one fixed-size uniform array. The binding-size limit determines how many records fit before another buffer, bind group, and draw are required.',
     wins: 'Small or medium blocks of frequently accessed read-only parameters fit the uniform memory model.',
-    loses: 'Large instance sets exceed the uniform binding limit and require more buffers, bindings, and draws.',
+    loses: 'Large instance sets cross a hard binding boundary, so draw count grows in steps even though each batch uses instance_index.',
     source: 'Uniform buffer array',
   },
   ssbo: {
@@ -274,7 +281,7 @@ export class InstancingCaseStudyApp {
     requestAnimationFrame((time) => this.loop(time));
   }
 
-  private createFrameState() {
+  private createFrameState(): FrameState {
     return {
       time: this.elapsedTime,
       viewProjection: new Float32Array(this.viewProjection.elements),
@@ -349,33 +356,47 @@ export class InstancingCaseStudyApp {
     this.elements.pauseToggle.checked = true;
 
     try {
-      const rotation = this.frameCount % MODES.length;
-      const orderedModes = [...MODES.slice(rotation), ...MODES.slice(0, rotation)];
-      for (let modeIndex = 0; modeIndex < orderedModes.length; modeIndex += 1) {
-        const mode = orderedModes[modeIndex];
-        this.elements.benchmarkStatus.textContent =
-          `Measuring ${MODE_LABELS[mode]} · ${modeIndex + 1} of ${orderedModes.length}`;
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const benchmarkFrame = this.createFrameState();
+      const runsByMode = new Map<RenderMode, BenchmarkRunMeasurements[]>(
+        MODES.map((mode) => [mode, []]),
+      );
+      const baseRotation = this.frameCount % MODES.length;
+      const trialOrders = createCounterbalancedOrders(MODES, BENCHMARK_RUNS, baseRotation);
 
-        for (let warmup = 0; warmup < BENCHMARK_WARMUPS; warmup += 1) {
-          this.renderer.render(mode, this.createFrameState());
-        }
-        await this.renderer.waitForQueue();
+      for (let runIndex = 0; runIndex < trialOrders.length; runIndex += 1) {
+        const orderedModes = trialOrders[runIndex];
 
-        const samples: FrameMeasurement[] = [];
-        const queueTimes: number[] = [];
-        for (let sample = 0; sample < BENCHMARK_SAMPLES; sample += 1) {
-          const measurement = this.renderer.render(mode, this.createFrameState(), true);
-          const queueTime = await this.renderer.waitForQueue();
-          measurement.gpuTime = await this.renderer.waitForGpuTimestamp();
-          samples.push(measurement);
-          queueTimes.push(queueTime);
+        for (let modeIndex = 0; modeIndex < orderedModes.length; modeIndex += 1) {
+          const mode = orderedModes[modeIndex];
+          this.elements.benchmarkStatus.textContent =
+            `Trial ${runIndex + 1} of ${BENCHMARK_RUNS} · ${MODE_LABELS[mode]} · ` +
+            `order ${modeIndex + 1} of ${orderedModes.length}`;
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+          for (let warmup = 0; warmup < BENCHMARK_WARMUPS; warmup += 1) {
+            this.renderer.render(mode, benchmarkFrame);
+          }
+          await this.renderer.waitForQueue();
+
+          const samples: FrameMeasurement[] = [];
+          const queueTimes: number[] = [];
+          for (let sample = 0; sample < BENCHMARK_SAMPLES_PER_RUN; sample += 1) {
+            const measurement = this.renderer.render(mode, benchmarkFrame, true);
+            const queueTime = await this.renderer.waitForQueue();
+            measurement.gpuTime = await this.renderer.waitForGpuTimestamp();
+            samples.push(measurement);
+            queueTimes.push(queueTime);
+          }
+          runsByMode.get(mode)!.push({ samples, queueTimes });
+          this.benchmarkResults = MODES
+            .filter((candidate) => runsByMode.get(candidate)!.length > 0)
+            .map((candidate) => summarizeBenchmark(candidate, runsByMode.get(candidate)!));
+          this.updateBenchmarkResults();
         }
-        this.benchmarkResults.push(summarizeBenchmark(mode, samples, queueTimes));
-        this.updateBenchmarkResults();
       }
       this.elements.benchmarkStatus.textContent =
-        `${BENCHMARK_SAMPLES} measured frames per mode after warmup, rotated execution order.`;
+        `${BENCHMARK_RUNS} counterbalanced trials × ${BENCHMARK_SAMPLES_PER_RUN} measured frames ` +
+        `per mode after warmup. Camera and animation state were held fixed.`;
     } finally {
       this.paused = previousPaused;
       this.elements.pauseToggle.checked = previousPaused;
@@ -440,7 +461,7 @@ export class InstancingCaseStudyApp {
       ? ` Device capacity is ${this.renderer.capabilities.uboInstancesPerBatch.toLocaleString()} records per batch.`
       : '';
     this.elements.insightRead.textContent =
-      `${this.count.toLocaleString()} objects across three geometry families produce ${draws.toLocaleString()} object draws.${uboSuffix}`;
+      `${this.count.toLocaleString()} objects across three geometry families produce ${draws.toLocaleString()} indexed draws.${uboSuffix}`;
   }
 
   private updateBenchmarkResults(): void {
@@ -467,12 +488,13 @@ export class InstancingCaseStudyApp {
         <article class="benchmark-card ${winner === mode ? 'is-winner' : ''}">
           <div><span>${MODE_LABELS[mode]}</span><b>${result.drawCalls.toLocaleString()} draws</b></div>
           <strong>${result.cpuMedian.toFixed(3)} ms</strong>
-          <small>${result.cpuP95.toFixed(3)} ms CPU p95</small>
+          <small>${result.cpuP95.toFixed(3)} ms CPU frame p95</small>
           <dl>
-            <dt>Queue completion</dt><dd>${result.queueMedian.toFixed(3)} ms</dd>
-            <dt>Queue p95</dt><dd>${result.queueP95.toFixed(3)} ms</dd>
-            <dt>GPU timestamp</dt><dd>${result.gpuMedian === null ? 'N/A' : `${result.gpuMedian.toFixed(3)} ms`}</dd>
-            <dt>Samples</dt><dd>${result.sampleCount}</dd>
+            <dt>Queue med / p95</dt><dd>${result.queueMedian.toFixed(3)} / ${result.queueP95.toFixed(3)} ms</dd>
+            <dt>CPU trial p95</dt><dd>${result.cpuRunP95.toFixed(3)} ms</dd>
+            <dt>Queue trial p95</dt><dd>${result.queueRunP95.toFixed(3)} ms</dd>
+            <dt>GPU med / p95</dt><dd>${result.gpuMedian === null || result.gpuP95 === null ? 'N/A' : `${result.gpuMedian.toFixed(3)} / ${result.gpuP95.toFixed(3)} ms`}</dd>
+            <dt>Trials / frames</dt><dd>${result.runCount} / ${result.sampleCount}</dd>
           </dl>
         </article>
       `;
@@ -628,7 +650,7 @@ export class InstancingCaseStudyApp {
 
             <section class="insight">
               <div class="insight__main"><div class="panel__kicker">Key insight / current mode</div><h3 id="insight-title"></h3><p id="insight-body"></p></div>
-              <div class="insight__signal"><span>Object draws</span><strong id="insight-draws">-</strong></div>
+              <div class="insight__signal"><span>Encoded draws</span><strong id="insight-draws">-</strong></div>
               <div class="insight__signal"><span>Instance source</span><strong id="insight-source">-</strong></div>
               <div class="lesson-strip"><div><span>Wins when</span><p id="insight-wins"></p></div><div><span>Loses when</span><p id="insight-loses"></p></div><div class="lesson-strip__read"><span>Read this scene</span><p id="insight-read"></p></div></div>
             </section>
@@ -682,7 +704,7 @@ export class InstancingCaseStudyApp {
         </section>
 
         <section class="benchmark">
-          <div class="benchmark__intro"><div class="eyebrow">Controlled method race</div><h2>Measure submission, then wait for the queue.</h2><p id="benchmark-status">Run all modes with fixed camera, scene data, geometry, and animation state.</p><div class="audit-note"><b>Measurement boundary</b><span>CPU encode measures JavaScript command creation through encoder.finish. queue.submit is timed separately. Queue completion deliberately stalls for rigorous comparative samples. GPU timestamps are used only when the adapter exposes the feature.</span></div></div>
+          <div class="benchmark__intro"><div class="eyebrow">Controlled method race</div><h2>Measure submission, then wait for the queue.</h2><p id="benchmark-status">Run all modes with fixed camera, scene data, geometry, and animation state.</p><div class="audit-note"><b>Measurement boundary</b><span>Four trials rotate mode order so every strategy occupies every order position once. Each mode warms up before sampling. CPU encode measures command creation through encoder.finish; queue completion and GPU timestamps remain separate boundaries.</span></div></div>
           <div class="benchmark-grid" id="benchmark-results"><div class="benchmark-empty">No controlled benchmark yet.</div></div>
         </section>
 
@@ -690,14 +712,14 @@ export class InstancingCaseStudyApp {
           <div><div class="eyebrow">Terms in the pipeline</div><h2>Same pixels, different data paths.</h2></div>
           <article><span>Draw call</span><p>One encoded command describing geometry, instances, and pipeline state. Thousands of tiny draws can pressure CPU submission before GPU arithmetic becomes difficult.</p></article>
           <article><span>Vertex instancing</span><p>Per-instance vertex records advance once per instance. In WebGL this is configured with vertexAttribDivisor; WebGPU expresses it as stepMode "instance".</p></article>
-          <article><span>UBO</span><p>A uniform buffer block optimized for small read-only parameter sets. Binding-size limits force this demo to batch large crowds.</p></article>
+          <article><span>UBO</span><p>A uniform buffer block optimized for small read-only parameter sets. This mode is multi-draw batching: binding-size limits force another buffer, binding, and draw for each full block.</p></article>
           <article><span>SSBO</span><p>OpenGL terminology for shader storage. This WebGPU implementation uses the equivalent read-only storage-buffer address space.</p></article>
         </section>
 
         <footer class="footer"><span>Case study 005 · GPU submission and instance-data architecture</span><span>WebGPU required for an honest first-class storage-buffer comparison</span></footer>
 
         <dialog class="dialog" id="study-dialog">
-          <div class="dialog__body"><div class="panel__kicker">Study notes</div><h3>What is and is not being compared</h3><p>All modes use one WebGPU device, identical WGSL lighting, the same camera matrices, the same geometry buffers, and the same 64-byte instance records.</p><ul><li>The baseline still reuses pipelines, geometry, and one dynamic uniform allocation; it is naive in draw count, not intentionally sabotaged.</li><li>Classic instancing uses a per-instance vertex buffer, the WebGPU equivalent of divisor-based attributes.</li><li>UBO mode exposes the adapter's actual uniform binding limit and creates real batches.</li><li>SSBO mode uses a true read-only storage buffer, not a texture pretending to be one.</li><li>Queue-completion time is a synchronization measurement, not pure GPU execution time.</li><li>GPU timestamps may be unavailable for privacy, implementation, or adapter reasons.</li></ul></div>
+          <div class="dialog__body"><div class="panel__kicker">Study notes</div><h3>What is and is not being compared</h3><p>All modes use one WebGPU device, identical WGSL lighting, the same camera matrices, the same geometry buffers, and the same 64-byte instance records.</p><ul><li>The baseline still reuses pipelines, geometry, and one dynamic uniform allocation; it is naive in draw count, not intentionally sabotaged.</li><li>Classic instancing uses a per-instance vertex buffer, the WebGPU equivalent of divisor-based attributes.</li><li>UBO mode is uniform-array batching across real device-sized buffers, bind groups, and draws; it is not presented as a one-draw instancing technique.</li><li>SSBO mode uses a true read-only storage buffer, not a texture pretending to be one.</li><li>The benchmark snapshots one camera and animation state for every trial, then rotates mode order across four trials.</li><li>Queue-completion time is a synchronization measurement, not pure GPU execution time.</li><li>GPU timestamps may be unavailable for privacy, implementation, or adapter reasons.</li></ul></div>
           <div class="dialog__actions"><button class="button" id="close-dialog" type="button">Close</button></div>
         </dialog>
       </main>

@@ -25,16 +25,25 @@ export interface FrameMeasurement {
   gpuTime: number | null;
 }
 
+export interface BenchmarkRunMeasurements {
+  samples: FrameMeasurement[];
+  queueTimes: number[];
+}
+
 export interface BenchmarkResult {
   mode: RenderMode;
+  runCount: number;
   sampleCount: number;
   drawCalls: number;
   cpuMedian: number;
   cpuP95: number;
+  cpuRunP95: number;
   queueMedian: number;
   queueP95: number;
+  queueRunP95: number;
   gpuMedian: number | null;
   gpuP95: number | null;
+  gpuRunP95: number | null;
 }
 
 export interface RendererCapabilities {
